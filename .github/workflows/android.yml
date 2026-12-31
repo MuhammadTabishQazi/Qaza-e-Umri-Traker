@@ -1,0 +1,42 @@
+name: Build Android app
+on:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+      # One fixed signing key, so a new APK updates the old app and keeps your progress
+      - run: |
+          if [ ! -f debug.keystore ]; then
+            keytool -genkeypair -keystore debug.keystore -storepass android -keypass android -alias androiddebugkey -keyalg RSA -keysize 2048 -validity 10000 -dname "CN=Android Debug,O=Android,C=US"
+            git config user.name "github-actions"
+            git config user.email "actions@github.com"
+            git add -f debug.keystore
+            git commit -m "Add signing key for test builds"
+            git push
+          fi
+          mkdir -p ~/.android && cp debug.keystore ~/.android/debug.keystore
+      - run: |
+          mkdir app && cd app && mkdir www
+          cp ../index.html www/
+          npm init -y
+          npm install @capacitor/core@7 @capacitor/android@7
+          npm install -D @capacitor/cli@7
+          npx cap init "Qaza Tracker" com.tabish.qazatracker --web-dir www
+          npx cap add android
+          sed -i "s/versionCode 1$/versionCode ${{ github.run_number }}/" android/app/build.gradle
+          cd android && ./gradlew assembleDebug
+      - run: cp app/android/app/build/outputs/apk/debug/app-debug.apk qaza-tracker.apk
+      - run: gh release create "build-${{ github.run_number }}" qaza-tracker.apk --title "Qaza Tracker build ${{ github.run_number }}"
+        env:
+          GH_TOKEN: ${{ github.token }}
